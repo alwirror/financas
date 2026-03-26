@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { GoogleGenAI, Type } from "@google/genai";
 import { supabase } from './lib/supabase';
 import Login from './components/Login';
@@ -46,12 +47,6 @@ export default function App() {
   const [session, setSession] = useState<any>(null);
   const [isAuthReady, setIsAuthReady] = useState(false);
 
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [receipts, setReceipts] = useState<Receipt[]>([]);
-  const [debts, setDebts] = useState<Debt[]>([]);
-
-  const [cards, setCards] = useState<CreditCardType[]>([]);
-
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
@@ -67,91 +62,120 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  useEffect(() => {
-    if (!session?.user?.id) return;
+  const queryClient = useQueryClient();
 
-    const fetchData = async () => {
-      try {
-        const [
-          { data: txData, error: txError },
-          { data: cardsData, error: cardsError },
-          { data: debtsData, error: debtsError },
-          { data: receiptsData, error: receiptsError }
-        ] = await Promise.all([
-          supabase.from('transactions').select('*').order('date', { ascending: false }),
-          supabase.from('credit_cards').select('*').order('created_at', { ascending: false }),
-          supabase.from('debts').select('*').order('date', { ascending: false }),
-          supabase.from('receipts').select('*, receipt_items(*)').order('date', { ascending: false })
-        ]);
+  const { data: txData, isLoading: isTxLoading } = useQuery({
+    queryKey: ['transactions', session?.user?.id],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('transactions').select('*').order('date', { ascending: false });
+      if (error) throw error;
+      return data ? data.map(t => ({
+        id: t.id,
+        description: t.description,
+        amount: Number(t.amount),
+        type: t.type as 'income' | 'expense',
+        date: t.date,
+        category: t.category,
+        paymentMethod: t.payment_method,
+        cardId: t.card_id,
+        installments: t.installments,
+        currentInstallment: t.current_installment
+      })) : [];
+    },
+    enabled: !!session?.user?.id,
+    staleTime: 1000 * 60 * 5, // 5 minutes
+  });
 
-        if (txError) throw txError;
-        if (cardsError) throw cardsError;
-        if (debtsError) throw debtsError;
-        if (receiptsError) throw receiptsError;
+  const { data: cardsData, isLoading: isCardsLoading } = useQuery({
+    queryKey: ['cards', session?.user?.id],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('credit_cards').select('*').order('created_at', { ascending: false });
+      if (error) throw error;
+      return data ? data.map(c => ({
+        id: c.id,
+        brand: c.brand,
+        lastDigits: c.last_digits,
+        expiryDay: c.expiry_day,
+        limit: Number(c.credit_limit),
+        owner: c.owner,
+        color: c.color,
+        bank: c.bank,
+        isPaid: c.is_paid
+      })) : [];
+    },
+    enabled: !!session?.user?.id,
+    staleTime: 1000 * 60 * 5,
+  });
 
-        if (txData) {
-          setTransactions(txData.map(t => ({
-            id: t.id,
-            description: t.description,
-            amount: Number(t.amount),
-            type: t.type as 'income' | 'expense',
-            date: t.date,
-            category: t.category,
-            paymentMethod: t.payment_method,
-            cardId: t.card_id,
-            installments: t.installments,
-            currentInstallment: t.current_installment
-          })));
-        }
+  const { data: debtsData, isLoading: isDebtsLoading } = useQuery({
+    queryKey: ['debts', session?.user?.id],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('debts').select('*').order('date', { ascending: false });
+      if (error) throw error;
+      return data ? data.map(d => ({
+        id: d.id,
+        personName: d.person_name,
+        amount: Number(d.amount),
+        description: d.description,
+        date: d.date,
+        status: d.status as 'pendente' | 'pago'
+      })) : [];
+    },
+    enabled: !!session?.user?.id,
+    staleTime: 1000 * 60 * 5,
+  });
 
-        if (cardsData) {
-          setCards(cardsData.map(c => ({
-            id: c.id,
-            brand: c.brand,
-            lastDigits: c.last_digits,
-            expiryDay: c.expiry_day,
-            limit: Number(c.credit_limit),
-            owner: c.owner,
-            color: c.color,
-            bank: c.bank,
-            isPaid: c.is_paid
-          })));
-        }
+  const { data: receiptsData, isLoading: isReceiptsLoading } = useQuery({
+    queryKey: ['receipts', session?.user?.id],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('receipts').select('*, receipt_items(*)').order('date', { ascending: false });
+      if (error) throw error;
+      return data ? data.map(r => ({
+        id: r.id,
+        date: r.date,
+        total: Number(r.total),
+        paymentMethod: r.payment_method,
+        otherPersonName: r.other_person_name,
+        items: r.receipt_items.map((i: any) => ({
+          id: i.id,
+          description: i.description,
+          amount: Number(i.amount),
+          isMine: i.is_mine
+        }))
+      })) : [];
+    },
+    enabled: !!session?.user?.id,
+    staleTime: 1000 * 60 * 5,
+  });
 
-        if (debtsData) {
-          setDebts(debtsData.map(d => ({
-            id: d.id,
-            personName: d.person_name,
-            amount: Number(d.amount),
-            description: d.description,
-            date: d.date,
-            status: d.status as 'pendente' | 'pago'
-          })));
-        }
+  const transactions = txData || [];
+  const cards = cardsData || [];
+  const debts = debtsData || [];
+  const receipts = receiptsData || [];
 
-        if (receiptsData) {
-          setReceipts(receiptsData.map(r => ({
-            id: r.id,
-            date: r.date,
-            total: Number(r.total),
-            paymentMethod: r.payment_method,
-            otherPersonName: r.other_person_name,
-            items: r.receipt_items.map((i: any) => ({
-              id: i.id,
-              description: i.description,
-              amount: Number(i.amount),
-              isMine: i.is_mine
-            }))
-          })));
-        }
+  const setTransactions = (updater: any) => {
+    queryClient.setQueryData(['transactions', session?.user?.id], (old: any) => 
+      typeof updater === 'function' ? updater(old || []) : updater
+    );
+  };
 
-      } catch (error) {
-        console.error('Error fetching data:', error);
-      }
-    };
+  const setCards = (updater: any) => {
+    queryClient.setQueryData(['cards', session?.user?.id], (old: any) => 
+      typeof updater === 'function' ? updater(old || []) : updater
+    );
+  };
 
-    fetchData();
-  }, [session?.user?.id]);
+  const setDebts = (updater: any) => {
+    queryClient.setQueryData(['debts', session?.user?.id], (old: any) => 
+      typeof updater === 'function' ? updater(old || []) : updater
+    );
+  };
+
+  const setReceipts = (updater: any) => {
+    queryClient.setQueryData(['receipts', session?.user?.id], (old: any) => 
+      typeof updater === 'function' ? updater(old || []) : updater
+    );
+  };
 
   const [activeTab, setActiveTab] = useState<'dashboard' | 'transactions' | 'cards' | 'profile' | 'receipts' | 'debts'>('dashboard');
   const tabs: ('dashboard' | 'transactions' | 'cards' | 'profile' | 'receipts' | 'debts')[] = ['dashboard', 'transactions', 'cards', 'profile', 'receipts', 'debts'];
@@ -798,7 +822,9 @@ export default function App() {
     return list;
   }, [cards, transactions]);
 
-  if (!isAuthReady) {
+  const isDataLoading = isTxLoading || isCardsLoading || isDebtsLoading || isReceiptsLoading;
+
+  if (!isAuthReady || (session && isDataLoading)) {
     return (
       <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
         <div className="w-16 h-16 border-4 border-white/10 border-t-white rounded-full animate-spin"></div>
