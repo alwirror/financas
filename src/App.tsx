@@ -100,6 +100,16 @@ export default function App() {
     return cards.find(c => c.id === cardId);
   };
 
+  const getPaymentMethodLabel = (method: string) => {
+    switch (method) {
+      case 'credit_card': return 'Cartão de Crédito';
+      case 'debit_card': return 'Cartão de Débito';
+      case 'pix': return 'Pix';
+      case 'cash': return 'Dinheiro';
+      default: return method;
+    }
+  };
+
   const handleReceiptUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     // Mock receipt data - in a real app, this would come from the uploaded file
     const mockReceipt: Receipt = {
@@ -768,22 +778,20 @@ export default function App() {
                         formType === 'income' ? "bg-emerald-500 text-white shadow-lg shadow-emerald-500/20" : "text-white/40 hover:text-white"
                       )}
                     >
-                      Entrada
+                      Entrada / Venda
                     </button>
                   </div>
 
                   <div className="grid grid-cols-1 gap-4">
-                    <input name="desc" placeholder="Descrição (ex: Aluguel, Salário)" required className="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 outline-none focus:ring-2 ring-white/20 transition-all placeholder:text-white/20 text-sm font-medium" />
+                    <input name="desc" placeholder="Descrição (ex: Aluguel, Salário, Venda)" required className="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 outline-none focus:ring-2 ring-white/20 transition-all placeholder:text-white/20 text-sm font-medium" />
                     <input name="amount" type="number" step="0.01" placeholder="Valor (R$)" required className="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 outline-none focus:ring-2 ring-white/20 transition-all placeholder:text-white/20 text-sm font-medium" />
                     
-                    {formType === 'expense' && (
-                      <select name="paymentMethod" className="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 outline-none focus:ring-2 ring-white/20 transition-all text-sm font-medium appearance-none">
-                        <option value="credit_card" className="bg-[#0a0a0a]">Cartão de Crédito</option>
-                        <option value="debit_card" className="bg-[#0a0a0a]">Cartão de Débito</option>
-                        <option value="pix" className="bg-[#0a0a0a]">Pix</option>
-                        <option value="cash" className="bg-[#0a0a0a]">Dinheiro</option>
-                      </select>
-                    )}
+                    <select name="paymentMethod" className="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 outline-none focus:ring-2 ring-white/20 transition-all text-sm font-medium appearance-none">
+                      <option value="pix" className="bg-[#0a0a0a]">Pix</option>
+                      <option value="cash" className="bg-[#0a0a0a]">Dinheiro</option>
+                      <option value="credit_card" className="bg-[#0a0a0a]">Cartão de Crédito</option>
+                      <option value="debit_card" className="bg-[#0a0a0a]">Cartão de Débito</option>
+                    </select>
                     
                     {formType === 'expense' && (
                       <select name="cardId" className="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 outline-none focus:ring-2 ring-white/20 transition-all text-sm font-medium appearance-none">
@@ -796,7 +804,7 @@ export default function App() {
                       </select>
                     )}
 
-                    <input name="category" placeholder="Categoria (ex: Lazer, Alimentação)" className="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 outline-none focus:ring-2 ring-white/20 transition-all placeholder:text-white/20 text-sm font-medium" />
+                    <input name="category" placeholder="Categoria (ex: Lazer, Alimentação, Vendas)" className="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 outline-none focus:ring-2 ring-white/20 transition-all placeholder:text-white/20 text-sm font-medium" />
 
                     {formType === 'expense' && (
                       <div className="grid grid-cols-2 gap-4">
@@ -810,7 +818,7 @@ export default function App() {
                     "w-full rounded-2xl font-black py-5 mt-4 transition-all shadow-2xl active:scale-95 text-sm uppercase tracking-widest",
                     formType === 'expense' ? "bg-rose-500 text-white shadow-rose-500/20" : "bg-emerald-500 text-white shadow-emerald-500/20"
                   )}>
-                    {formType === 'expense' ? 'Lançar Gasto' : 'Adicionar Saldo'}
+                    {formType === 'expense' ? 'Lançar Gasto' : 'Adicionar Entrada / Venda'}
                   </button>
                 </form>
               </div>
@@ -1173,7 +1181,7 @@ export default function App() {
                         <div>
                           <p className="text-sm font-bold tracking-tight">{t.description}</p>
                           <p className="text-[10px] text-white/40 font-medium mt-0.5">
-                            {t.category} {t.cardId && `• ${getCardInfo(t.cardId)?.brand} (${getCardInfo(t.cardId)?.lastDigits})`}
+                            {t.category} • {getPaymentMethodLabel(t.paymentMethod)} {t.cardId && `• ${getCardInfo(t.cardId)?.brand} (${getCardInfo(t.cardId)?.lastDigits})`}
                             {t.installments && t.installments > 1 && (
                               <>
                                 <br />
@@ -1269,7 +1277,7 @@ export default function App() {
                     <thead>
                       <tr className="bg-white/5">
                         <th className="px-10 py-6 text-[10px] font-bold uppercase tracking-widest text-white/40">Descrição</th>
-                        <th className="px-10 py-6 text-[10px] font-bold uppercase tracking-widest text-white/40">Categoria / Cartão</th>
+                        <th className="px-10 py-6 text-[10px] font-bold uppercase tracking-widest text-white/40">Categoria / Pagamento</th>
                         <th className="px-10 py-6 text-[10px] font-bold uppercase tracking-widest text-white/40">Data</th>
                         <th className="px-10 py-6 text-[10px] font-bold uppercase tracking-widest text-white/40 text-right">Valor</th>
                       </tr>
@@ -1281,6 +1289,9 @@ export default function App() {
                           <td className="px-10 py-6">
                             <div className="flex flex-col">
                               <span className="text-xs font-medium">{t.category}</span>
+                              <span className="text-[10px] text-white/40 flex items-center mt-1 font-medium">
+                                {getPaymentMethodLabel(t.paymentMethod)}
+                              </span>
                               {t.cardId && (
                                 <span className="text-[10px] text-white/40 flex items-center mt-1 font-medium">
                                   <CardIcon size={10} className="mr-1 opacity-50" /> {getCardInfo(t.cardId)?.brand} (**** {getCardInfo(t.cardId)?.lastDigits})
