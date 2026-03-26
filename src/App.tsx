@@ -1,5 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { GoogleGenAI, Type } from "@google/genai";
+import { supabase } from './lib/supabase';
+import Login from './components/Login';
 import { 
   PlusCircle, 
   ArrowUpCircle, 
@@ -41,11 +43,115 @@ import CardFilterWheel from './components/CardFilterWheel';
 const COLORS = ['#10b981', '#ef4444', '#3b82f6', '#f59e0b', '#8b5cf6'];
 
 export default function App() {
+  const [session, setSession] = useState<any>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [debts, setDebts] = useState<Debt[]>([]);
 
   const [cards, setCards] = useState<CreditCardType[]>([]);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setIsAuthReady(true);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!session?.user?.id) return;
+
+    const fetchData = async () => {
+      try {
+        const [
+          { data: txData, error: txError },
+          { data: cardsData, error: cardsError },
+          { data: debtsData, error: debtsError },
+          { data: receiptsData, error: receiptsError }
+        ] = await Promise.all([
+          supabase.from('transactions').select('*').order('date', { ascending: false }),
+          supabase.from('credit_cards').select('*').order('created_at', { ascending: false }),
+          supabase.from('debts').select('*').order('date', { ascending: false }),
+          supabase.from('receipts').select('*, receipt_items(*)').order('date', { ascending: false })
+        ]);
+
+        if (txError) throw txError;
+        if (cardsError) throw cardsError;
+        if (debtsError) throw debtsError;
+        if (receiptsError) throw receiptsError;
+
+        if (txData) {
+          setTransactions(txData.map(t => ({
+            id: t.id,
+            description: t.description,
+            amount: Number(t.amount),
+            type: t.type as 'income' | 'expense',
+            date: t.date,
+            category: t.category,
+            paymentMethod: t.payment_method,
+            cardId: t.card_id,
+            installments: t.installments,
+            currentInstallment: t.current_installment
+          })));
+        }
+
+        if (cardsData) {
+          setCards(cardsData.map(c => ({
+            id: c.id,
+            brand: c.brand,
+            lastDigits: c.last_digits,
+            expiryDay: c.expiry_day,
+            limit: Number(c.credit_limit),
+            owner: c.owner,
+            color: c.color,
+            bank: c.bank,
+            isPaid: c.is_paid
+          })));
+        }
+
+        if (debtsData) {
+          setDebts(debtsData.map(d => ({
+            id: d.id,
+            personName: d.person_name,
+            amount: Number(d.amount),
+            description: d.description,
+            date: d.date,
+            status: d.status as 'pendente' | 'pago'
+          })));
+        }
+
+        if (receiptsData) {
+          setReceipts(receiptsData.map(r => ({
+            id: r.id,
+            date: r.date,
+            total: Number(r.total),
+            paymentMethod: r.payment_method,
+            otherPersonName: r.other_person_name,
+            items: r.receipt_items.map((i: any) => ({
+              id: i.id,
+              description: i.description,
+              amount: Number(i.amount),
+              isMine: i.is_mine
+            }))
+          })));
+        }
+
+      } catch (error) {
+        console.error('Error fetching data:', error);
+      }
+    };
+
+    fetchData();
+  }, [session?.user?.id]);
 
   const [activeTab, setActiveTab] = useState<'dashboard' | 'transactions' | 'cards' | 'profile' | 'receipts' | 'debts'>('dashboard');
   const tabs: ('dashboard' | 'transactions' | 'cards' | 'profile' | 'receipts' | 'debts')[] = ['dashboard', 'transactions', 'cards', 'profile', 'receipts', 'debts'];
@@ -110,22 +216,158 @@ export default function App() {
     }
   };
 
-  const handleReceiptUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleReceiptUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!session?.user?.id) return;
+    
     // Mock receipt data - in a real app, this would come from the uploaded file
-    const mockReceipt: Receipt = {
-      id: Date.now().toString(),
+    const mockReceipt = {
       date: new Date().toISOString().split('T')[0],
       total: 150.00,
       paymentMethod: 'meu_cartao',
       otherPersonName: 'João',
       items: [
-        { id: '1', description: 'Arroz', amount: 30.00, isMine: true },
-        { id: '2', description: 'Cerveja', amount: 50.00, isMine: false },
-        { id: '3', description: 'Pão', amount: 20.00, isMine: true },
-        { id: '4', description: 'Vinho', amount: 50.00, isMine: false },
+        { description: 'Arroz', amount: 30.00, isMine: true },
+        { description: 'Cerveja', amount: 50.00, isMine: false },
+        { description: 'Pão', amount: 20.00, isMine: true },
+        { description: 'Vinho', amount: 50.00, isMine: false },
       ]
     };
-    setReceipts([...receipts, mockReceipt]);
+
+    try {
+      const { data: receiptData, error: receiptError } = await supabase.from('receipts').insert([{
+        user_id: session.user.id,
+        date: mockReceipt.date,
+        total: mockReceipt.total,
+        payment_method: mockReceipt.paymentMethod,
+        other_person_name: mockReceipt.otherPersonName
+      }]).select().single();
+
+      if (receiptError) throw receiptError;
+
+      if (receiptData) {
+        const itemsToInsert = mockReceipt.items.map(item => ({
+          receipt_id: receiptData.id,
+          description: item.description,
+          amount: item.amount,
+          is_mine: item.isMine
+        }));
+
+        const { data: itemsData, error: itemsError } = await supabase.from('receipt_items').insert(itemsToInsert).select();
+
+        if (itemsError) throw itemsError;
+
+        if (itemsData) {
+          const newReceipt: Receipt = {
+            id: receiptData.id,
+            date: receiptData.date,
+            total: Number(receiptData.total),
+            paymentMethod: receiptData.payment_method,
+            otherPersonName: receiptData.other_person_name,
+            items: itemsData.map(i => ({
+              id: i.id,
+              description: i.description,
+              amount: Number(i.amount),
+              isMine: i.is_mine
+            }))
+          };
+          setReceipts(prev => [...prev, newReceipt]);
+        }
+      }
+    } catch (error) {
+      console.error('Error adding receipt:', error);
+    }
+  };
+
+  const handleToggleReceiptItem = async (receiptId: string, itemId: string, currentIsMine: boolean) => {
+    try {
+      const { error } = await supabase
+        .from('receipt_items')
+        .update({ is_mine: !currentIsMine })
+        .eq('id', itemId);
+
+      if (error) throw error;
+
+      setReceipts(prev => prev.map(r => r.id === receiptId ? {
+        ...r,
+        items: r.items.map(i => i.id === itemId ? {...i, isMine: !currentIsMine} : i)
+      } : r));
+    } catch (error) {
+      console.error('Error toggling receipt item:', error);
+    }
+  };
+
+  const handleFinalizeReceipt = async (receipt: Receipt) => {
+    if (!session?.user?.id) return;
+
+    try {
+      // 1. Create transactions for 'isMine' items
+      const myItems = receipt.items.filter(i => i.isMine);
+      const newTransactions = myItems.map(item => ({
+        user_id: session.user.id,
+        description: item.description,
+        amount: item.amount,
+        type: 'expense',
+        date: receipt.date,
+        category: 'Mercado'
+      }));
+
+      if (newTransactions.length > 0) {
+        const { data: txData, error: txError } = await supabase.from('transactions').insert(newTransactions).select();
+        if (txError) throw txError;
+        
+        if (txData) {
+          setTransactions(prev => [...prev, ...txData.map(t => ({
+            id: t.id,
+            description: t.description,
+            amount: Number(t.amount),
+            type: t.type as 'income' | 'expense',
+            date: t.date,
+            category: t.category,
+            paymentMethod: t.payment_method,
+            cardId: t.card_id,
+            installments: t.installments,
+            currentInstallment: t.current_installment
+          }))]);
+        }
+      }
+
+      // 2. Create debt if payment method is 'meu_cartao'
+      if (receipt.paymentMethod === 'meu_cartao') {
+        const debtAmount = receipt.items.filter(i => !i.isMine).reduce((acc, i) => acc + i.amount, 0);
+        if (debtAmount > 0) {
+          const { data: debtData, error: debtError } = await supabase.from('debts').insert([{
+            user_id: session.user.id,
+            person_name: receipt.otherPersonName,
+            amount: debtAmount,
+            description: `Compra de mercado em ${receipt.date}`,
+            date: receipt.date,
+            status: 'pendente'
+          }]).select().single();
+
+          if (debtError) throw debtError;
+
+          if (debtData) {
+            setDebts(prev => [...prev, {
+              id: debtData.id,
+              personName: debtData.person_name,
+              amount: Number(debtData.amount),
+              description: debtData.description,
+              date: debtData.date,
+              status: debtData.status as 'pendente' | 'pago'
+            }]);
+          }
+        }
+      }
+
+      // 3. Delete the receipt (and its items via cascade)
+      const { error: deleteError } = await supabase.from('receipts').delete().eq('id', receipt.id);
+      if (deleteError) throw deleteError;
+
+      setReceipts(prev => prev.filter(r => r.id !== receipt.id));
+
+    } catch (error) {
+      console.error('Error finalizing receipt:', error);
+    }
   };
 
   const calculateLastInstallmentDate = (startDate: string, installments: number, cardId?: string) => {
@@ -297,11 +539,47 @@ export default function App() {
     });
   }, [transactions, filters]);
 
-  const addTransaction = (t: Omit<Transaction, 'id'>) => {
-    setTransactions(prev => [{ ...t, id: Math.random().toString(36).substr(2, 9) }, ...prev]);
+  const addTransaction = async (t: Omit<Transaction, 'id'>) => {
+    if (!session?.user?.id) return;
+    
+    try {
+      const { data, error } = await supabase.from('transactions').insert([{
+        user_id: session.user.id,
+        description: t.description,
+        amount: t.amount,
+        type: t.type,
+        date: t.date,
+        category: t.category,
+        payment_method: t.paymentMethod,
+        card_id: t.cardId,
+        installments: t.installments,
+        current_installment: t.currentInstallment
+      }]).select().single();
+
+      if (error) throw error;
+
+      if (data) {
+        setTransactions(prev => [{
+          id: data.id,
+          description: data.description,
+          amount: Number(data.amount),
+          type: data.type as 'income' | 'expense',
+          date: data.date,
+          category: data.category,
+          paymentMethod: data.payment_method,
+          cardId: data.card_id,
+          installments: data.installments,
+          currentInstallment: data.current_installment
+        }, ...prev]);
+      }
+    } catch (error) {
+      console.error('Error adding transaction:', error);
+    }
   };
 
   const handleAddCard = async () => {
+    if (!session?.user?.id) return;
+    
     setIsFetchingColor(true);
     let cardColor = '#3b82f6';
 
@@ -321,29 +599,52 @@ export default function App() {
     }
 
     setIsFetchingColor(false);
-    setIsSuccess(true);
     
-    setTimeout(() => {
-      const id = Math.random().toString(36).substr(2, 9);
-      setCards(prev => [...prev, {
-        ...newCardData,
-        id,
-        limit: Number(newCardData.limit) || 0,
+    try {
+      const { data, error } = await supabase.from('credit_cards').insert([{
+        user_id: session.user.id,
+        brand: newCardData.brand,
+        last_digits: newCardData.lastDigits,
+        expiry_day: newCardData.expiryDay,
+        credit_limit: Number(newCardData.limit) || 0,
+        owner: newCardData.owner,
         color: cardColor,
-        isPaid: false
-      }]);
-      setShowAddCardModal(false);
-      setIsSuccess(false);
-      setNewCardData({
-        brand: 'Visa',
-        bank: '',
-        lastDigits: '',
-        expiryDay: 15,
-        limit: '',
-        owner: '',
-        color: '#3b82f6'
-      });
-    }, 1500);
+        bank: newCardData.bank,
+        is_paid: false
+      }]).select().single();
+
+      if (error) throw error;
+
+      if (data) {
+        setIsSuccess(true);
+        setTimeout(() => {
+          setCards(prev => [{
+            id: data.id,
+            brand: data.brand,
+            lastDigits: data.last_digits,
+            expiryDay: data.expiry_day,
+            limit: Number(data.credit_limit),
+            owner: data.owner,
+            color: data.color,
+            bank: data.bank,
+            isPaid: data.is_paid
+          }, ...prev]);
+          setShowAddCardModal(false);
+          setIsSuccess(false);
+          setNewCardData({
+            brand: 'Visa',
+            bank: '',
+            lastDigits: '',
+            expiryDay: 15,
+            limit: '',
+            owner: '',
+            color: '#3b82f6'
+          });
+        }, 1500);
+      }
+    } catch (error) {
+      console.error('Error adding card:', error);
+    }
   };
 
   const handleGenerateMessage = async () => {
@@ -363,25 +664,44 @@ export default function App() {
     setIsGeneratingMessage(false);
   };
 
-  const handleAddDebt = () => {
-    const newDebt: Debt = {
-      id: Math.random().toString(36).substr(2, 9),
-      personName: newDebtData.personName,
-      amount: Number(newDebtData.amount),
-      description: newDebtData.description,
-      date: newDebtData.date,
-      status: 'pendente'
-    };
-    setDebts([...debts, newDebt]);
-    setShowAddDebtModal(false);
-    setNewDebtData({
-      personName: '',
-      amount: '',
-      description: '',
-      date: new Date().toISOString().split('T')[0],
-      pixKey: ''
-    });
-    setGeneratedMessage('');
+  const handleAddDebt = async () => {
+    if (!session?.user?.id) return;
+    
+    try {
+      const { data, error } = await supabase.from('debts').insert([{
+        user_id: session.user.id,
+        person_name: newDebtData.personName,
+        amount: Number(newDebtData.amount),
+        description: newDebtData.description,
+        date: newDebtData.date,
+        status: 'pendente'
+      }]).select().single();
+
+      if (error) throw error;
+
+      if (data) {
+        const newDebt: Debt = {
+          id: data.id,
+          personName: data.person_name,
+          amount: Number(data.amount),
+          description: data.description,
+          date: data.date,
+          status: data.status as 'pendente' | 'pago'
+        };
+        setDebts(prev => [...prev, newDebt]);
+        setShowAddDebtModal(false);
+        setNewDebtData({
+          personName: '',
+          amount: '',
+          description: '',
+          date: new Date().toISOString().split('T')[0],
+          pixKey: ''
+        });
+        setGeneratedMessage('');
+      }
+    } catch (error) {
+      console.error('Error adding debt:', error);
+    }
   };
 
   const handleGenerateAdvice = async () => {
@@ -477,6 +797,18 @@ export default function App() {
 
     return list;
   }, [cards, transactions]);
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
+        <div className="w-16 h-16 border-4 border-white/10 border-t-white rounded-full animate-spin"></div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return <Login onLogin={() => {}} />;
+  }
 
   return (
     <div className="min-h-screen text-white font-sans selection:bg-white/20 pb-24 md:pb-0">
@@ -1565,13 +1897,7 @@ export default function App() {
                       <div key={item.id} className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
                         <span>{item.description} - {formatCurrency(item.amount)}</span>
                         <button 
-                          onClick={() => {
-                            const updatedReceipts = receipts.map(r => r.id === receipt.id ? {
-                              ...r,
-                              items: r.items.map(i => i.id === item.id ? {...i, isMine: !i.isMine} : i)
-                            } : r);
-                            setReceipts(updatedReceipts);
-                          }}
+                          onClick={() => handleToggleReceiptItem(receipt.id, item.id, item.isMine)}
                           className={cn("px-4 py-2 rounded-xl font-bold", item.isMine ? "bg-emerald-500" : "bg-rose-500")}
                         >
                           {item.isMine ? 'Minha' : 'Não é minha'}
@@ -1579,36 +1905,7 @@ export default function App() {
                       </div>
                     ))}
                     <button 
-                      onClick={() => {
-                        // Create transactions
-                        const newTransactions = receipt.items.filter(i => i.isMine).map(item => ({
-                          id: Date.now().toString() + item.id,
-                          description: item.description,
-                          amount: item.amount,
-                          type: 'expense' as const,
-                          date: receipt.date,
-                          category: 'Mercado'
-                        }));
-                        setTransactions([...transactions, ...newTransactions]);
-
-                        // Create debts if payment method is 'meu_cartao'
-                        if (receipt.paymentMethod === 'meu_cartao') {
-                          const debtAmount = receipt.items.filter(i => !i.isMine).reduce((acc, i) => acc + i.amount, 0);
-                          if (debtAmount > 0) {
-                            const newDebt: Debt = {
-                              id: Date.now().toString(),
-                              personName: receipt.otherPersonName,
-                              amount: debtAmount,
-                              description: `Compra de mercado em ${receipt.date}`,
-                              date: receipt.date,
-                              status: 'pendente'
-                            };
-                            setDebts([...debts, newDebt]);
-                          }
-                        }
-                        
-                        setReceipts(receipts.filter(r => r.id !== receipt.id));
-                      }}
+                      onClick={() => handleFinalizeReceipt(receipt)}
                       className="w-full bg-white text-black font-black py-4 rounded-2xl mt-4"
                     >
                       Finalizar
@@ -1780,9 +2077,9 @@ export default function App() {
                     </div>
                   </motion.div>
                   
-                  <h2 className="text-4xl font-black tracking-tighter mb-2">BR Treino</h2>
+                  <h2 className="text-4xl font-black tracking-tighter mb-2">{session?.user?.email?.split('@')[0] || 'Usuário'}</h2>
                   <p className="text-white/40 font-medium mb-8 flex items-center gap-2">
-                    <Bell size={14} /> brtreino@gmail.com
+                    <Bell size={14} /> {session?.user?.email}
                   </p>
                   
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full">
@@ -1881,7 +2178,10 @@ export default function App() {
                 >
                   <BrainCircuit size={20} /> Suporte Técnico IA
                 </button>
-                <button className="flex-1 py-6 bg-rose-500/10 text-rose-500 rounded-3xl font-black uppercase tracking-widest hover:bg-rose-500/20 transition-all border border-rose-500/20">
+                <button 
+                  onClick={() => supabase.auth.signOut()}
+                  className="flex-1 py-6 bg-rose-500/10 text-rose-500 rounded-3xl font-black uppercase tracking-widest hover:bg-rose-500/20 transition-all border border-rose-500/20"
+                >
                   Sair da Conta
                 </button>
               </div>
